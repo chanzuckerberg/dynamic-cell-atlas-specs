@@ -40,8 +40,8 @@ Warnings (SHOULD):
 
 * A table of objects in a plate has no ``row``, ``column`` or ``path_in_well`` column.
 * A label image of a validated image group has no ``masking_roi_table`` whose ``region``
-  names it. Only an instance label image needs an object index, and the metadata does not
-  say which label images are instance segmentations, so this is not an error.
+  names it. An object index is recommended (SHOULD) for instance label images only, and
+  the metadata does not yet say which label images are instance segmentations.
 
 Not checked: the columns of a ``generic_table`` with one row per image group, and
 whether run-level information is repeated per image group, since the metadata does not

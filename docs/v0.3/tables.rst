@@ -13,15 +13,15 @@ The DCA spec follows the `ngio table specification
 <https://biovisioncenter.github.io/ngio/stable/table_specs/overview/>`_ as it is commonly
 used in the `Fractal <https://fractal-analytics-platform.github.io/>`_ ecosystem, and
 also stores data as Parquet. A DCA table is an ngio table kept at the root of the store,
-as ngio keeps a plate's tables, with rows for every image group of the store. Each label
-image has an **object index**, which lists its segmented objects, so that every object
-can be counted and joined across tables and tracking graphs.
+as ngio keeps a plate's tables, with rows for every image group of the store. An
+instance label image should have an **object index**, which lists its segmented objects,
+so that every object can be counted and joined across tables and tracking graphs.
 
 Conformance:
 
-* Every instance label image in a store **MUST** have an object index (see
+* Every instance label image in a store **SHOULD** have an object index (see
   `Object Index`_).
-* A store without label images needs no tables beyond ``tables/obs``.
+* A store needs no tables beyond ``tables/obs``.
 * Any other table is optional, but a table that is present **MUST** follow this page.
 
 Table layout
@@ -158,8 +158,8 @@ object (at one timepoint) in every image group that has the label image. It is a
 ``masking_roi_table``, so that the rows of one image group form an ngio masking ROI table
 that Fractal tools can use as they are.
 
-Every **instance** label image, one whose pixel values each identify one object, **MUST**
-have an object index. A label image that is not an instance segmentation, such as a class
+Every **instance** label image, one whose pixel values each identify one object,
+**SHOULD** have an object index. A label image that is not an instance segmentation, such as a class
 map whose values are cell types or a binary foreground mask, has none.
 
 .. list-table::

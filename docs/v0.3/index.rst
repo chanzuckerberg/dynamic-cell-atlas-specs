@@ -46,8 +46,9 @@ Changes from v0.2
   carry. See :doc:`projections`.
 * **Tables** (new): tables are ngio tables (``tables/<name>/``, Parquet, ngio's attributes
   and table types), kept once at the store root, one table per label image, with rows for
-  every image group of the store. Every instance label image has an **object index**
-  that lists each of its objects once, keyed by image group, timepoint and label value.
+  every image group of the store. An instance label image **SHOULD** have an **object
+  index** that lists each of its objects once, keyed by image group, timepoint and label
+  value.
   ``tables/obs`` becomes ngio's condition table, and its data moves from ``obs.parquet``
   to ``table.parquet`` so that ngio can open it. See :doc:`tables`.
 * ``dca.version`` is ``"0.3"``.
