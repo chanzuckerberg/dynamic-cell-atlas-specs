@@ -42,11 +42,15 @@ rules:
   **MUST NOT** be stored inside image groups. When a tool writes a table into each image
   group, as Fractal tasks do, those tables are concatenated into one table of the same
   name at the store root (for a plate, what ngio's ``concatenate_image_tables``
-  produces), and the per-image copies are deleted. In a store whose root is itself the
-  image group, the two locations are the same.
+  produces), and the per-image copies are deleted. A tool that later re-runs on some
+  image groups merges its rows into the store-root table, replacing those image groups'
+  rows by ``zarr_path``, rather than rebuilding it from per-image copies. In a store
+  whose root is itself the image group, the two locations are the same.
 * **Listing.** ``<store>/tables/zarr.json`` **MUST** list every table of the store by name
   in a ``tables`` attribute (``{"tables": ["obs", "nuclei_ROI_table", ...]}``), so that
-  the tables can be found with one read, without listing the store.
+  the tables can be found with one read, without listing the store. Other groups under
+  ``tables/``, such as a tool's outputs that are not ngio tables, are allowed and are not
+  checked.
 * **Parquet.** ``backend`` is ``"parquet"`` and ``table_version`` is ``"1"``: the data is
   one Parquet file, ``tables/<name>/table.parquet``.
 * **Types.** ``type`` is one of ngio's table types, each specified on its own ngio page:
@@ -105,8 +109,8 @@ timepoint. These are the **key columns** of every table of objects:
      - string
      - **MUST**
      - The image group, relative to the store root, without a leading or trailing ``/``
-       (e.g. ``A/1/0``). The same value as the image group's ``zarr_path`` in
-       ``tables/obs``.
+       (e.g. ``A/1/0``); ``""`` for an image group that is the store root itself. The
+       same value as the image group's ``zarr_path`` in ``tables/obs``.
    * - ``row``, ``column``, ``path_in_well``
      - string
      - **SHOULD** in a plate
@@ -118,7 +122,10 @@ timepoint. These are the **key columns** of every table of objects:
      - **MUST**
      - The object's pixel value in the label image, greater than 0. It **MUST NOT**
        encode anything else; a value that combines a timepoint and an object number
-       belongs in ``t`` and ``label`` separately.
+       belongs in ``t`` and ``label`` separately. When the table's ``index_type`` is
+       ``"str"``, ``label`` **MAY** be stored as the decimal string of that integer
+       without leading zeros (``"9"``, not ``"09"``), as ngio writes it when it combines
+       per-image tables.
    * - ``t``
      - int64
      - **MUST** when the label image has more than one timepoint
@@ -135,6 +142,12 @@ group was designed with.
 
 A value that an object has several of, such as several guide calls for one cell, is
 recorded as **one row per value**, never as a list joined into one string.
+
+A ``generic_table`` with one row per image group, such as a tool's per-image
+measurements, **MUST** have the ``zarr_path`` column, and ``t`` when the image group has
+more than one timepoint. Run-level information, such as software versions and settings,
+**SHOULD NOT** be repeated per image group; it is recorded once, in a one-row
+``generic_table``.
 
 Object Index
 ------------
@@ -225,7 +238,8 @@ store has one.
 * **Data.** ``tables/obs/table.parquet``, the file ngio's Parquet backend reads. (A v0.2
   store names it ``obs.parquet``; ngio cannot open that file.)
 * **Key.** ``zarr_path`` (**MUST**), the image group, as in `Tables of objects`_, with
-  exactly one row per image group.
+  exactly one row per image group (one row, ``zarr_path`` ``""``, in a store whose root
+  is the image group).
 * **Conditions.** An image group's experimental metadata, its perturbations included,
   is recorded in its ``dca`` metadata (see :doc:`experimental-metadata`), and the row
   carries the same record.
@@ -313,35 +327,8 @@ The ``zarr.json`` of the condition table, ``tables/obs``:
 Validation
 ----------
 
-``dca-validate --spec-version 0.3`` checks the tables of every store it validates from a
-few metadata reads: the ``tables/`` listing, each table's ``zarr.json`` and Parquet
-footer, and only the key columns where values are needed. v0.2 stores are not checked.
-
-Errors (MUST):
-
-* The store has no ``tables/obs`` condition table, or ``tables/obs`` keeps the v0.2
-  ``obs.parquet`` instead of ``table.parquet``; ``tables/obs`` is not a
-  ``condition_table``, or another table is.
-* ``tables/zarr.json`` is missing, or its ``tables`` attribute does not list exactly the
-  table groups present.
-* A table group has no ``zarr.json``, or its attributes do not match
-  ``$defs/StoreTable`` of the v0.3 schema; ``table.parquet`` is missing or unreadable.
-* ``tables/obs`` has no ``zarr_path`` column, a ``zarr_path`` twice, or ``zarr_path``
-  values that are not the store's image groups (for a plate, the fields its wells
-  declare; for a store whose root is the image group, one row). When ``--wells``
-  selects some wells, only their fields are checked for a row.
-* A table of objects has no ``zarr_path`` or ``label`` column, a ``label`` that is not
-  an integer greater than 0, only one of ``parent_label_name`` and ``parent_label``, or
-  no ``t`` column while its label image has more than one timepoint.
-* Two rows of a ``masking_roi_table`` share (``zarr_path``, ``t``, ``label``).
-* A validated image group of a plate has its own ``tables`` group.
-
-Warnings (SHOULD):
-
-* A table of objects in a plate has no ``row``, ``column`` or ``path_in_well`` column.
-* A label image of a validated image group has no ``masking_roi_table`` whose ``region``
-  names it. Only an instance label image needs an object index, and the metadata does not
-  say which label images are instance segmentations, so this is not an error.
+The table checks of ``dca-validate --spec-version 0.3`` are listed on the
+:doc:`validator` page.
 
 Relation to other conventions
 -----------------------------

@@ -1,5 +1,6 @@
 """
-Store-level table checks (docs/v0.3/tables.rst), for v0.3 stores only.
+Store-level table checks (docs/v0.3/tables.rst; listed in docs/v0.3/validator.rst),
+for v0.3 stores only.
 
 Every table is an ngio table at the store root, ``<store>/tables/<name>/``, and
 ``<store>/tables/obs`` is the store's condition table. These checks run once per
@@ -16,18 +17,24 @@ ERROR (MUST):
 * the store has no ``tables/obs`` condition table, or ``tables/obs`` keeps the v0.2
   ``obs.parquet`` instead of ``table.parquet``; ``tables/obs`` is not a
   ``condition_table``, or another table is one;
-* ``tables/zarr.json`` is missing, or its ``tables`` attribute does not list exactly
-  the table groups present;
-* a table group has no ``zarr.json``, or its attributes fail ``StoreTable``
+* ``tables/zarr.json`` is missing, or its ``tables`` attribute lists a table with no
+  group, or leaves out a group whose ``zarr.json`` carries ngio table attributes (a
+  ``type`` among ngio's table types, or ``backend`` and ``table_version``). Any other
+  group under ``tables/`` (no ``zarr.json``, or one without table attributes) is not
+  a table and is ignored;
+* a listed table group has no ``zarr.json``, or its attributes fail ``StoreTable``
   (``versions/v0_3/tables.py``);
 * ``table.parquet`` is missing or unreadable;
 * the condition table has no ``zarr_path`` column, a ``zarr_path`` twice, or a set of
   ``zarr_path`` values that differs from the store's image groups (for an HCS plate,
   the declared fields of its wells; a store whose root is the image group has one
-  row). When only some wells were opened (``--wells``, or a well that failed to open),
-  only the presence of the opened wells' fields is checked;
+  row, with ``zarr_path`` ``""``). When only some wells were opened (``--wells``, or
+  a well that failed to open), only the presence of the opened wells' fields is
+  checked;
 * a table of objects (``feature_table``, ``masking_roi_table``) has no ``zarr_path``
-  or ``label`` column, a ``label`` that is not an integer or is null or <= 0, only one
+  or ``label`` column, a ``label`` that is not an integer or is null or <= 0 (with
+  ``index_type`` ``"str"``, a string ``label`` holding the decimal string of an integer
+  > 0 without leading zeros is accepted), only one
   of ``parent_label_name`` / ``parent_label``, or no ``t`` column while its label
   image has more than one timepoint (read from the first validated image group that
   has that label image; skipped when none does);
@@ -64,6 +71,7 @@ from dca_helpers.validation.discovery import _is_s3, _s3_store, open_zarr_group
 from dca_helpers.validation.result import Issue, Severity
 from dca_helpers.validation.versions.v0_3.tables import (
     OBJECT_TABLE_TYPES,
+    TABLE_TYPES,
     StoreTableV0_3,
 )
 
@@ -245,6 +253,23 @@ def _is_integer(dtype: pa.DataType) -> bool:
     return pa.types.is_integer(dtype)
 
 
+def _is_string(dtype: pa.DataType) -> bool:
+    if pa.types.is_dictionary(dtype):
+        dtype = dtype.value_type
+    return pa.types.is_string(dtype) or pa.types.is_large_string(dtype)
+
+
+def _parse_str_labels(column: pa.ChunkedArray) -> "tuple[pa.ChunkedArray, int]":
+    """String labels (index_type "str") as int64, and the count of rows whose
+    label is null or not the canonical decimal string of an integer > 0 (no sign,
+    no leading zeros: "1", not "01"). Other values become null."""
+    column = pc.cast(column, pa.string())
+    ok = pc.fill_null(pc.match_substring_regex(column, r"^[1-9][0-9]{0,17}$"), False)
+    parsed = pc.cast(pc.if_else(ok, column, pa.scalar(None, pa.string())), pa.int64())
+    bad = pc.sum(pc.invert(ok)).as_py() or 0
+    return parsed, bad
+
+
 def _check_condition_table(
     pf: pq.ParquetFile,
     image_groups: "Collection[str] | None",
@@ -261,6 +286,15 @@ def _check_condition_table(
                     loc,
                     f"tables/obs has {rows} rows; a store whose root is its image "
                     f"group has one image group, so one row",
+                )
+            ]
+        value = pf.read(columns=["zarr_path"]).column(0)[0].as_py()
+        if value != "":
+            return [
+                _err(
+                    loc + ("zarr_path",),
+                    f"tables/obs has zarr_path {value!r}; the zarr_path of an image "
+                    f"group that is the store root is the empty string ''",
                 )
             ]
         return []
@@ -304,6 +338,7 @@ def _check_object_table(
     *,
     is_plate: bool,
     label_t_size: "int | None",
+    index_type: "str | None" = None,
 ) -> list[Issue]:
     loc = ("tables", name)
     schema = pf.schema_arrow
@@ -315,13 +350,17 @@ def _check_object_table(
                 _err(loc + (key,), f"{table_type} tables/{name} has no '{key}' column")
             )
 
-    label_ok = "label" in columns and _is_integer(schema.field("label").type)
-    if "label" in columns and not label_ok:
+    label_type = schema.field("label").type if "label" in columns else None
+    str_labels = (
+        label_type is not None and index_type == "str" and _is_string(label_type)
+    )
+    label_ok = str_labels or (label_type is not None and _is_integer(label_type))
+    if label_type is not None and not label_ok:
         issues.append(
             _err(
                 loc + ("label",),
-                f"'label' of tables/{name} must be an integer column, "
-                f"got {schema.field('label').type}",
+                f"'label' of tables/{name} must be an integer column (or, with "
+                f"index_type 'str', a string column of integers), got {label_type}",
             )
         )
 
@@ -355,9 +394,15 @@ def _check_object_table(
         )
 
     label_column = None
+    str_bad = 0
+    if str_labels:
+        label_column, str_bad = _parse_str_labels(pf.read(columns=["label"]).column(0))
     if table_type == "masking_roi_table" and {"zarr_path", "label"} <= columns:
         keys = [k for k in ("zarr_path", "t", "label") if k in columns]
         key_table = pf.read(columns=keys)
+        if str_labels:
+            # Compare the parsed integers (string labels are canonical).
+            key_table = key_table.set_column(keys.index("label"), "label", label_column)
         distinct = key_table.group_by(keys).aggregate([]).num_rows
         repeated = key_table.num_rows - distinct
         if repeated:
@@ -370,7 +415,16 @@ def _check_object_table(
             )
         label_column = key_table.column("label")
 
-    if label_ok:
+    if str_labels:
+        if str_bad:
+            issues.append(
+                _err(
+                    loc + ("label",),
+                    f"tables/{name} has {str_bad} row(s) whose 'label' is not the "
+                    f"decimal string of an integer > 0, without leading zeros",
+                )
+            )
+    elif label_ok:
         bad = _bad_label_count(pf, label_column)
         if bad:
             issues.append(
@@ -397,21 +451,51 @@ def _region_label(attrs: dict) -> "str | None":
     return None
 
 
-def _check_listing(tables_path: str, present: list[str]) -> list[Issue]:
+def _looks_like_table(attrs: dict) -> bool:
+    """Whether a group's attributes carry ngio table attributes."""
+    return attrs.get("type") in TABLE_TYPES or {"backend", "table_version"} <= set(
+        attrs
+    )
+
+
+def _unlisted_tables(tables_path: str, names: Iterable[str]) -> list[str]:
+    """The groups among `names` that look like tables (``obs`` always does: the
+    name is reserved for the condition table). Other groups are not tables."""
+    found = []
+    for name in names:
+        if name == "obs":
+            found.append(name)
+            continue
+        try:
+            attrs = _group_attrs(_join(tables_path, name))
+        except _obs_exc.BaseError:
+            raise
+        except Exception:
+            continue
+        if _looks_like_table(attrs):
+            found.append(name)
+    return found
+
+
+def _check_listing(
+    tables_path: str, present: list[str]
+) -> "tuple[list[Issue], list[str]]":
+    """Issues of the ``tables/zarr.json`` listing, and the table groups to check:
+    the listed ones that exist, plus any unlisted group that looks like a table."""
     loc = ("tables", "zarr.json")
     try:
         attrs = _group_attrs(tables_path)
     except _NOT_FOUND:
-        return [
-            _err(
-                loc,
-                "tables/ has no zarr.json; it must list every table of the store "
-                "in a 'tables' attribute",
-            )
-        ]
+        issue = _err(
+            loc,
+            "tables/ has no zarr.json; it must list every table of the store "
+            "in a 'tables' attribute",
+        )
+        return [issue], _unlisted_tables(tables_path, present)
     listed = attrs.get("tables")
     if not isinstance(listed, list) or not all(isinstance(n, str) for n in listed):
-        return [_err(loc, "tables/zarr.json must have a 'tables' list of names")]
+        issue = _err(loc, "tables/zarr.json must have a 'tables' list of names")
+        return [issue], _unlisted_tables(tables_path, present)
     issues = []
     absent = set(listed) - set(present)
     if absent:
@@ -421,7 +505,7 @@ def _check_listing(tables_path: str, present: list[str]) -> list[Issue]:
                 f"tables/zarr.json lists table(s) with no group: {_some(absent)}",
             )
         )
-    unlisted = set(present) - set(listed)
+    unlisted = _unlisted_tables(tables_path, sorted(set(present) - set(listed)))
     if unlisted:
         issues.append(
             _err(
@@ -429,20 +513,22 @@ def _check_listing(tables_path: str, present: list[str]) -> list[Issue]:
                 f"tables/zarr.json does not list table group(s): {_some(unlisted)}",
             )
         )
-    return issues
+    tables = sorted((set(listed) & set(present)) | set(unlisted))
+    return issues, tables
 
 
 def _model_issues(name: str, attrs: dict) -> list[Issue]:
     try:
         StoreTableV0_3.model_validate(attrs)
     except pydantic.ValidationError as exc:
-        return [
-            _err(
-                ("tables", name, *e.get("loc", ())),
-                f"tables/{name}: {e.get('msg', '').removeprefix('Value error, ')}",
-            )
-            for e in exc.errors(include_url=False)
-        ]
+        issues = []
+        for e in exc.errors(include_url=False):
+            loc = tuple(e.get("loc", ()))
+            message = f"tables/{name}: {e.get('msg', '').removeprefix('Value error, ')}"
+            if e.get("type") == "missing" and loc:
+                message += ": " + ".".join(str(p) for p in loc)
+            issues.append(_err(("tables", name, *loc), message))
+        return issues
     return []
 
 
@@ -492,12 +578,14 @@ def _check_store_tables(
     issues: list[Issue] = []
     tables_path = _join(store_path, "tables")
     present = _list_child_dirs(tables_path)
+    tables: list[str] = []
     if present is not None:
-        issues.extend(_check_listing(tables_path, present))
+        listing_issues, tables = _check_listing(tables_path, present)
+        issues.extend(listing_issues)
 
     indexed_labels: set[str] = set()
     obs_ok = False
-    for name in present or []:
+    for name in tables:
         table_path = _join(tables_path, name)
         loc = ("tables", name)
         try:
@@ -573,7 +661,12 @@ def _check_store_tables(
             )
             issues.extend(
                 _check_object_table(
-                    name, table_type, pf, is_plate=is_plate, label_t_size=t_size
+                    name,
+                    table_type,
+                    pf,
+                    is_plate=is_plate,
+                    label_t_size=t_size,
+                    index_type=attrs.get("index_type"),
                 )
             )
 

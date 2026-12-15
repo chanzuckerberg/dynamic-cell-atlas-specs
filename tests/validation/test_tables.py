@@ -10,6 +10,7 @@ import shutil
 from pathlib import Path
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from dca_helpers.validation.result import Severity
@@ -174,6 +175,11 @@ class TestConditionTable:
         add_condition_table(store, ["", "x"])
         assert _has(_errors(_run(store)), "tables/obs has 2 rows")
 
+    def test_single_image_store_zarr_path_is_empty(self, tmp_path):
+        store = _copy(IMAGE_V02, tmp_path, "image.ome.zarr")
+        add_condition_table(store, ["0"])
+        assert _has(_errors(_run(store)), "zarr_path '0'", "empty string")
+
     def test_single_image_store_without_obs_is_error(self, tmp_path):
         store = _copy(IMAGE_V02, tmp_path, "image.ome.zarr")
         run = _run(store)
@@ -193,6 +199,36 @@ class TestLayout:
         errors = _errors(_run(plate))
         assert _has(errors, "lists table(s) with no group", "'ghost'")
         assert _has(errors, "does not list table group(s)", "'extra'")
+
+    @pytest.mark.parametrize("attrs", [None, {"note": "QC outputs"}])
+    def test_unlisted_non_table_folder_is_ignored(self, plate, attrs):
+        # e.g. a tool's plain Parquet outputs: not an ngio table, so not checked.
+        qc = plate / "tables" / "qc"
+        qc.mkdir()
+        pq.write_table(pa.table({"x": [1]}), qc / "summary.parquet")
+        if attrs is not None:
+            (qc / "zarr.json").write_text(
+                json.dumps(
+                    {"zarr_format": 3, "node_type": "group", "attributes": attrs}
+                )
+            )
+        assert _table_issues(_run(plate)) == []
+
+    @pytest.mark.parametrize(
+        "attrs",
+        [
+            {"type": "generic_table"},
+            {"backend": "parquet", "table_version": "1"},
+        ],
+    )
+    def test_unlisted_table_is_error(self, plate, attrs):
+        add_table(plate, "Image", attrs, {"x": [1]})
+        write_listing(plate, ["obs"])
+        assert _has(_errors(_run(plate)), "does not list table group(s)", "'Image'")
+
+    def test_missing_attribute_names_the_field(self, plate):
+        add_table(plate, "Image", {"table_version": "1", "backend": "parquet"}, {})
+        assert _has(_errors(_run(plate)), "tables/Image: Field required: type")
 
     def test_listing_not_a_list_is_error(self, plate):
         write_listing(plate, "obs")
@@ -276,6 +312,35 @@ class TestTablesOfObjects:
         rows["label"] = pa.array(labels, pa.int64())
         add_table(plate, "nuclei_tab", object_attrs("nuclei", table_type), rows)
         assert _has(_errors(_run(plate)), "whose 'label' is null or <= 0")
+
+    @pytest.mark.parametrize("table_type", ["masking_roi_table", "feature_table"])
+    def test_string_labels_with_str_index_type_pass(self, labelled_plate, table_type):
+        # As ngio writes labels when it combines per-image tables.
+        attrs = object_attrs("nuclei", table_type) | {"index_type": "str"}
+        rows = object_rows([FIELD, FIELD], ["1", "2"])
+        add_table(labelled_plate, "nuclei_ROI_table", attrs, rows)
+        assert _errors(_run(labelled_plate)) == []
+
+    @pytest.mark.parametrize(
+        "labels", [["x", "1"], ["0"], ["-1"], [None, "2"], ["01"], ["+1"], [" 1"]]
+    )
+    def test_bad_string_labels_are_errors(self, plate, labels):
+        attrs = object_attrs("nuclei") | {"index_type": "str"}
+        rows = object_rows([FIELD] * len(labels), labels)
+        rows["label"] = pa.array(labels, pa.string())
+        add_table(plate, "nuclei_ROI_table", attrs, rows)
+        assert _has(_errors(_run(plate)), "not the decimal string of an integer > 0")
+
+    def test_duplicate_string_labels_are_errors(self, labelled_plate):
+        attrs = object_attrs("nuclei") | {"index_type": "str"}
+        rows = object_rows([FIELD, FIELD], ["1", "1"])
+        add_table(labelled_plate, "nuclei_ROI_table", attrs, rows)
+        assert _has(_errors(_run(labelled_plate)), "1 row(s) that repeat")
+
+    def test_string_labels_with_int_index_type_are_errors(self, labelled_plate):
+        rows = object_rows([FIELD], ["1"])
+        add_table(labelled_plate, "nuclei_ROI_table", object_attrs("nuclei"), rows)
+        assert _has(_errors(_run(labelled_plate)), "must be an integer column")
 
     def test_duplicate_object_key_is_error(self, labelled_plate):
         rows = object_rows([FIELD, FIELD, FIELD], [1, 1, 2])

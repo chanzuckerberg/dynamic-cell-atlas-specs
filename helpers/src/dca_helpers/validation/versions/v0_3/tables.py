@@ -18,7 +18,7 @@ live in ``validation/tables.py``.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -29,6 +29,8 @@ TableType = Literal[
     "condition_table",
     "generic_table",
 ]
+
+TABLE_TYPES: frozenset[str] = frozenset(get_args(TableType))
 
 # Tables of objects: they describe the objects of one label image (tables.rst).
 OBJECT_TABLE_TYPES: frozenset[str] = frozenset({"feature_table", "masking_roi_table"})
