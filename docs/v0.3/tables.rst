@@ -240,9 +240,10 @@ store has one.
 * **Key.** ``zarr_path`` (**MUST**), the image group, as in `Tables of objects`_, with
   exactly one row per image group (one row, ``zarr_path`` ``""``, in a store whose root
   is the image group).
-* **Conditions.** An image group's experimental metadata, its perturbations included,
-  is recorded in its ``dca`` metadata (see :doc:`experimental-metadata`), and the row
-  carries the same record.
+* **Conditions.** The condition table is the sibling Parquet that
+  :doc:`experimental-metadata` calls the source of truth: each row carries the image
+  group's full experimental-metadata record, its perturbations included, which is
+  mirrored into that image group's ``dca`` block.
 
 Examples
 --------

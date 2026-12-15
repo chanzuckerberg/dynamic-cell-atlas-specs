@@ -439,7 +439,7 @@ class StudyType(str, Enum):
 
 class ExperimentalMetadata(ConfiguredBaseModel):
     """
-    Root container for one image group's experimental metadata (a flattened REMBI Study + Study Component): the study, the ``study_component`` (assay class + imaging method), the sample (``biosample`` + ``specimen``), acquisition, and image-data context, the ``perturbation`` assignment, plus the per-value ``provenance`` map. This is the object curated into a Parquet row (one per ``Biosample.group_id``) and mirrored into the ``zarr.json`` ``dca`` block. Arrayed HCS screens ALSO index the same assignment per well as :class:`WellPerturbation` (well-level), which is derived from this block.
+    Root container for one image group's experimental metadata (a flattened REMBI Study + Study Component): the study, the ``study_component`` (assay class + imaging method), the sample (``biosample`` + ``specimen``), acquisition, and image-data context, the ``perturbation`` assignment, plus the per-value ``provenance`` map. This is the object curated into a Parquet row (one per image group, keyed by ``zarr_path``) and mirrored into the ``zarr.json`` ``dca`` block. Arrayed HCS screens ALSO index the same assignment per well as :class:`WellPerturbation` (well-level), which is derived from this block.
     """
     linkml_meta: ClassVar[LinkMLMeta] = LinkMLMeta({'from_schema': 'https://github.com/chanzuckerberg/dynamic-cell-atlas-specs/schema/dca_experimental_metadata',
          'tree_root': True})
@@ -682,7 +682,7 @@ class Biosample(ConfiguredBaseModel):
                                                                                            'line',
                                                                           'name': 'tissue_type'}}}}]})
 
-    group_id: str = Field(default=..., description="""Row key of the Parquet (``tables/obs``) table, and the key that links this sample's metadata to the image arrays it describes. There is one obs row per image group: a single-image store has one row; an HCS plate has one row per well (the well ``WellPerturbation.plate`` / ``well`` also key on). DCA-native — so sample metadata is not floating free of the data it annotates. Reuses the identifier the ingestor already writes to the obs table rather than minting a separate one.""", json_schema_extra = { "linkml_meta": {'domain_of': ['Biosample']} })
+    group_id: str = Field(default=..., description="""Identifier of the biosample. Image groups taken from the same biosample share it, which links the sample's metadata to every image group it describes. It is not the row key of the Parquet (``tables/obs``) table: that table has one row per image group, keyed by ``zarr_path`` (a single-image store has one row; an HCS plate has one row per field), and each row carries its image group's ``group_id``. DCA-native — so sample metadata is not floating free of the data it annotates.""", json_schema_extra = { "linkml_meta": {'domain_of': ['Biosample']} })
     organism: list[OrganismTerm] = Field(default=..., description="""Organism as an ``ontology_term_id`` + ``label`` pair; the id is an NCBITaxon CURIE (e.g. \"NCBITaxon:9606\").""", json_schema_extra = { "linkml_meta": {'domain_of': ['Biosample']} })
     tissue_type: TissueType = Field(default=..., json_schema_extra = { "linkml_meta": {'close_mappings': ['sdc:sample.tissue.type'],
          'domain_of': ['Biosample'],

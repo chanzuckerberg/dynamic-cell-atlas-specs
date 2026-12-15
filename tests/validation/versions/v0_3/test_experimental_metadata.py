@@ -101,12 +101,21 @@ def test_v0_3_schema_differs_from_v0_2_only_in_image_data():
         )
         return json.loads(path.read_text())
 
-    v2, v3 = load("0.2"), load("0.3")
+    def rules(node):
+        # Descriptions are documentation, not rules: v0.3 may reword one without
+        # changing what the reused v0.2 rule classes check.
+        if isinstance(node, dict):
+            return {k: rules(v) for k, v in node.items() if k != "description"}
+        if isinstance(node, list):
+            return [rules(v) for v in node]
+        return node
+
+    v2, v3 = rules(load("0.2")), rules(load("0.3"))
     changed = {"ImageData", "ProcessingStep"}
     assert set(v3["$defs"]) - set(v2["$defs"]) == {"ProcessingStep"}
     for name in v2["$defs"]:
         if name not in changed:
             assert v3["$defs"][name] == v2["$defs"][name], name
     for key in set(v2) | set(v3):
-        if key not in {"$defs", "description", "metamodel_version"}:
+        if key not in {"$defs", "metamodel_version"}:
             assert v3.get(key) == v2.get(key), key
