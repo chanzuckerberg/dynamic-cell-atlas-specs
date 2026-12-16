@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/chanzuckerberg/dynamic-cell-atlas-specs/main/docs/v0.3/schema.json",
   "title": "DCA Metadata Schema",
-  "description": "Schema for the DCA namespace in zarr.json: per-channel metadata, normalization statistics and projection parameters on image groups.",
+  "description": "Schema for the DCA namespace in zarr.json: per-channel metadata, normalization statistics and projection parameters on image groups (root), and annotation metadata on label image groups ($defs/LabelGroupDCA).",
   "type": "object",
   "properties": {
     "dca": {
@@ -315,6 +315,251 @@
             "Unknown"
           ],
           "description": "Optional. CellPainting Gallery harmonized molecular target the reagent binds."
+        }
+      }
+    },
+    "AnnotationObjectTerm": {
+      "type": "object",
+      "required": [
+        "ontology_term_id",
+        "label"
+      ],
+      "properties": {
+        "ontology_term_id": {
+          "type": "string",
+          "pattern": "^(GO:\\d{7}|CL:\\d{7}|UBERON:\\d{7}|CHEBI:\\d+|ZFA:\\d{7}|FBbt:\\d{8}|WBbt:\\d{7}|PO:\\d{7}|unknown|unavailable)$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "description": "Ontology term for a segmented object (labels.rst \u00a7 Object terms)."
+    },
+    "AnnotationClass": {
+      "type": "object",
+      "required": [
+        "label_value",
+        "ontology_term_id",
+        "label"
+      ],
+      "properties": {
+        "label_value": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ontology_term_id": {
+          "type": "string",
+          "pattern": "^(GO:\\d{7}|CL:\\d{7}|UBERON:\\d{7}|CHEBI:\\d+|ZFA:\\d{7}|FBbt:\\d{8}|WBbt:\\d{7}|PO:\\d{7}|unknown|unavailable)$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "AnnotationMethod": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "input_channels": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "parameters": {
+          "type": "object"
+        },
+        "workflow": {
+          "type": "object",
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "Annotation": {
+      "type": "object",
+      "description": "What a label image segments and how it was produced (labels.rst \u00a7 Annotation Metadata).",
+      "required": [
+        "label_type"
+      ],
+      "properties": {
+        "label_type": {
+          "type": "string",
+          "enum": [
+            "instance",
+            "semantic"
+          ]
+        },
+        "object": {
+          "$ref": "#/$defs/AnnotationObjectTerm"
+        },
+        "classes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/AnnotationClass"
+          }
+        },
+        "object_description": {
+          "type": "string"
+        },
+        "object_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "dataset_author",
+            "community",
+            "dca_generated"
+          ]
+        },
+        "method_type": {
+          "type": "string",
+          "enum": [
+            "manual",
+            "automated",
+            "hybrid",
+            "simulated"
+          ]
+        },
+        "method": {
+          "$ref": "#/$defs/AnnotationMethod"
+        },
+        "ground_truth_status": {
+          "type": "boolean",
+          "default": false
+        },
+        "confidence": {
+          "type": "object",
+          "properties": {
+            "precision": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "recall": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "ground_truth_used": {
+              "type": "string"
+            }
+          }
+        },
+        "method_links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "link",
+              "link_type"
+            ],
+            "properties": {
+              "link": {
+                "type": "string",
+                "format": "uri"
+              },
+              "link_type": {
+                "type": "string",
+                "enum": [
+                  "documentation",
+                  "models_weights",
+                  "source_code",
+                  "website",
+                  "other"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "publications": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^doi:10\\..+/.+$"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "label_type": {
+                "const": "instance"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "object"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "label_type": {
+                "const": "semantic"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "classes"
+            ]
+          }
+        }
+      ]
+    },
+    "LabelGroupDCA": {
+      "type": "object",
+      "description": "The dca object of a label image group. Replaces the root dca shape for label groups.",
+      "required": [
+        "version",
+        "url",
+        "annotation"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "const": "0.3"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "annotation": {
+          "$ref": "#/$defs/Annotation"
         }
       }
     },
