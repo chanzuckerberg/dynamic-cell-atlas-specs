@@ -142,7 +142,7 @@ genuine gap no referenced standard covers:
 * **``additional_metadata``** — the promotable, evidence-backed free-text bucket. The
   catalog permits extra key-value pairs, but the promotion + provenance mechanism is
   DCA-specific.
-* **``Biosample.group_id``** — the sample↔image linkage key, reusing the Parquet (``tables/obs``) row key.
+* **``Biosample.group_id``** — identifies the biosample, shared by the image groups taken from it (the sample↔image linkage). The Parquet (``tables/obs``) row key is the image group's ``zarr_path``, not ``group_id``.
 * **Structured, modality-agnostic ``Perturbation``** — the catalog carries an opaque
   ``sample.perturbation`` (``[json]``); DCA gives it structure, anchored on OME
   ``Reagent`` and generalized to chemical / genetic / physical / biological. REMBI
@@ -152,7 +152,7 @@ genuine gap no referenced standard covers:
   because the grain differs from a single ``Biosample`` and a free-text entry cannot
   capture it. The assignment travels with the image group as the ``perturbation``
   block; an arrayed HCS screen additionally indexes it per well as
-  ``WellPerturbation``, linked by key: ``Biosample.group_id`` ↔
+  ``WellPerturbation``, linked by the image group's plate and well ↔
   ``WellPerturbation.plate`` / ``well`` (the OME-NGFF HCS path).
 * **``Specimen.specimen_state``** — the coarse specimen state (``live`` / ``fixed`` /
   ``unknown``), a DCA controlled vocabulary. No referenced standard structures the
@@ -420,10 +420,12 @@ agent-curated values** and **OPTIONAL for manually entered values** (set
    All ontology / database identifiers are stored as **colon CURIEs** (e.g.
    ``CVCL:0030``, ``NCBIGene:7157``, ``PubChem:2244``) that expand to a resolvable URL
    via the schema ``prefixes`` block, so a stored value names its own source database
-   rather than relying on the slot name. Sample-to-image linkage is carried by
-   ``Biosample.group_id`` — the row key of the Parquet (``tables/obs``) table,
-   with one row per image group: a single-image store has one row, an HCS plate one row
-   per well (which ``WellPerturbation.plate`` / ``well`` also key on).
+   rather than relying on the slot name. ``Biosample.group_id`` identifies the
+   biosample; image groups from the same biosample share it. The Parquet
+   (``tables/obs``) table has one row per image group, keyed by ``zarr_path`` (a
+   single-image store has one row, an HCS plate one row per field), and each row
+   carries its image group's ``Biosample.group_id``. ``WellPerturbation.plate`` /
+   ``well`` key on the well.
 
 
 Acquisition Metadata
