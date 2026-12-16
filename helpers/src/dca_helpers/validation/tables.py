@@ -42,20 +42,29 @@ ERROR (MUST):
   ``label``) (``t`` left out of the key when the table has no ``t`` column);
 * a validated image group of an HCS plate has its own ``tables`` group (reported by
   the caller; for a store whose root is the image group, the two locations are the
-  same).
+  same);
+* the condition table has a label-inventory column (labels.rst § Label inventory in
+  the condition table) whose values do not parse: ``labels`` not a JSON list of
+  strings, ``labels_n_objects`` not a JSON object of integers >= 0, ``n_frames`` not
+  an integer >= 1 (null values are accepted). Only these columns, and ``zarr_path``,
+  are read.
 
 WARNING (SHOULD):
 
 * a table of objects in a plate store lacks ``row``, ``column`` or ``path_in_well``;
 * a label image of a validated image group has no ``masking_roi_table`` whose
-  ``region`` is ``../labels/<label_name>``. The spec requires an object index only
-  for an instance label image and records no label kind, so a semantic mask
-  legitimately has none.
+  ``region`` is ``../labels/<label_name>``, unless its ``dca.annotation.label_type``
+  is ``"semantic"`` in every validated image group that has it (an object index is
+  recommended for instance label images only; a missing or unreadable annotation
+  counts as instance);
+* ``labels_n_objects`` gives a count for a label image of a validated image group
+  that differs from that label image's ``dca.annotation.object_count``.
 """
 
 from __future__ import annotations
 
 import io
+import json
 import os
 from collections import Counter
 from collections.abc import Collection, Iterable
@@ -81,6 +90,9 @@ TABLES_SPEC_VERSIONS: frozenset[str] = frozenset({"0.3"})
 _NOT_FOUND = (FileNotFoundError, _obs_exc.NotFoundError)
 _PLATE_KEY_COLUMNS = ("row", "column", "path_in_well")
 _REGION_PREFIX = "../labels/"
+# labels.rst § Label inventory in the condition table: optional tables/obs columns.
+_INVENTORY_JSON_COLUMNS = ("labels", "labels_n_objects")
+_INVENTORY_COLUMNS = (*_INVENTORY_JSON_COLUMNS, "n_frames")
 _EXAMPLES = 5
 
 
@@ -436,6 +448,106 @@ def _check_object_table(
     return issues
 
 
+def _parse_inventory(column: str, value: str) -> object:
+    """The parsed value of a label-inventory JSON cell, or None when it does not
+    parse as the column requires."""
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return None
+    if column == "labels":
+        ok = isinstance(parsed, list) and all(isinstance(n, str) for n in parsed)
+    else:
+        ok = isinstance(parsed, dict) and all(
+            isinstance(n, int) and not isinstance(n, bool) and n >= 0
+            for n in parsed.values()
+        )
+    return parsed if ok else None
+
+
+def _check_label_inventory(
+    pf: pq.ParquetFile,
+    label_annotations: "dict[str, dict[str, dict | None]]",
+) -> list[Issue]:
+    """The label-inventory columns of the condition table, when present."""
+    schema = pf.schema_arrow
+    present = [c for c in _INVENTORY_COLUMNS if c in schema.names]
+    if not present:
+        return []
+    issues: list[Issue] = []
+    readable = []
+    for column in present:
+        dtype = schema.field(column).type
+        ok = _is_integer(dtype) if column == "n_frames" else _is_string(dtype)
+        if ok:
+            readable.append(column)
+        else:
+            kind = "an int64" if column == "n_frames" else "a string (JSON)"
+            issues.append(
+                _err(
+                    ("tables", "obs", column),
+                    f"tables/obs column '{column}' must be {kind} column, got {dtype}",
+                )
+            )
+    if not readable:
+        return issues
+    has_key = "zarr_path" in schema.names
+    table = pf.read(columns=readable + (["zarr_path"] if has_key else []))
+    zarr_paths = (
+        table.column("zarr_path").to_pylist() if has_key else [None] * table.num_rows
+    )
+
+    counts: dict[str, dict] = {}
+    for column in readable:
+        values = table.column(column).to_pylist()
+        bad = []
+        for zp, value in zip(zarr_paths, values):
+            if value is None:
+                continue
+            if column == "n_frames":
+                if value < 1:
+                    bad.append(zp)
+                continue
+            parsed = _parse_inventory(column, value)
+            if parsed is None:
+                bad.append(zp)
+            elif column == "labels_n_objects" and zp is not None:
+                counts[zp] = parsed
+        if bad:
+            rule = {
+                "labels": "a JSON list of label image names",
+                "labels_n_objects": "a JSON object of object counts (integers >= 0)",
+                "n_frames": "an integer >= 1",
+            }[column]
+            issues.append(
+                _err(
+                    ("tables", "obs", column),
+                    f"tables/obs has {len(bad)} row(s) whose '{column}' is not "
+                    f"{rule}: zarr_path {_some(str(z) for z in bad)}",
+                )
+            )
+
+    for zp, by_label in sorted(label_annotations.items()):
+        for label, annotation in sorted(by_label.items()):
+            expected = (annotation or {}).get("object_count")
+            given = counts.get(zp, {}).get(label)
+            if (
+                isinstance(expected, int)
+                and not isinstance(expected, bool)
+                and given is not None
+                and given != expected
+            ):
+                issues.append(
+                    _warn(
+                        ("tables", "obs", "labels_n_objects"),
+                        f"tables/obs labels_n_objects gives {given} objects for "
+                        f"label image '{label}' of {zp!r}, but its "
+                        f"dca.annotation.object_count is {expected}",
+                    )
+                )
+    return issues
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
@@ -539,6 +651,7 @@ def check_store_tables(
     image_groups: "Collection[str] | None",
     image_groups_complete: bool,
     labels_by_image: "dict[str, set[str]]",
+    label_annotations: "dict[str, dict[str, dict | None]] | None" = None,
 ) -> list[Issue]:
     """Check a v0.3 store's tables (see the module docstring).
 
@@ -549,6 +662,9 @@ def check_store_tables(
         when False only their presence in the condition table is checked.
     labels_by_image: label image names of each validated image group, keyed by
         ``zarr_path`` (``""`` for a store whose root is the image group).
+    label_annotations: the raw ``dca.annotation`` (None when missing or unreadable)
+        of each validated label image, keyed by ``zarr_path`` then label name; already
+        read by the label checks. Absent entries count as missing annotations.
     """
     try:
         return _check_store_tables(
@@ -557,6 +673,7 @@ def check_store_tables(
             image_groups=image_groups,
             image_groups_complete=image_groups_complete,
             labels_by_image=labels_by_image,
+            label_annotations=label_annotations or {},
         )
     except _obs_exc.BaseError as exc:
         return [
@@ -574,6 +691,7 @@ def _check_store_tables(
     image_groups: "Collection[str] | None",
     image_groups_complete: bool,
     labels_by_image: "dict[str, set[str]]",
+    label_annotations: "dict[str, dict[str, dict | None]]",
 ) -> list[Issue]:
     issues: list[Issue] = []
     tables_path = _join(store_path, "tables")
@@ -647,6 +765,7 @@ def _check_store_tables(
             issues.extend(
                 _check_condition_table(pf, image_groups, image_groups_complete)
             )
+            issues.extend(_check_label_inventory(pf, label_annotations))
         if table_type in OBJECT_TABLE_TYPES:
             label = _region_label(attrs)
             if table_type == "masking_roi_table" and label is not None:
@@ -681,12 +800,28 @@ def _check_store_tables(
 
     all_labels = set().union(*labels_by_image.values()) if labels_by_image else set()
     for label in sorted(all_labels - indexed_labels):
+        if _is_semantic(label, labels_by_image, label_annotations):
+            continue
         issues.append(
             _warn(
                 ("tables", f"{label}_ROI_table"),
                 f"label image '{label}' has no object index (a masking_roi_table "
-                f"with region '../labels/{label}'); every instance label image "
-                f"must have one",
+                f"with region '../labels/{label}'); an instance label image "
+                f"should have one",
             )
         )
     return issues
+
+
+def _is_semantic(
+    label: str,
+    labels_by_image: "dict[str, set[str]]",
+    label_annotations: "dict[str, dict[str, dict | None]]",
+) -> bool:
+    """Whether `label` is a semantic label image in every validated image group that
+    has it, by its dca.annotation.label_type (a missing annotation is not)."""
+    return all(
+        (label_annotations.get(g, {}).get(label) or {}).get("label_type") == "semantic"
+        for g, names in labels_by_image.items()
+        if label in names
+    )

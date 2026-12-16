@@ -244,6 +244,8 @@ store has one.
   :doc:`experimental-metadata` calls the source of truth: each row carries the image
   group's full experimental-metadata record, its perturbations included, which is
   mirrored into that image group's ``dca`` block.
+* **Label inventory.** Optional columns that list each image group's label images and
+  their object counts are defined in :ref:`v03-labels-inventory`.
 
 Examples
 --------

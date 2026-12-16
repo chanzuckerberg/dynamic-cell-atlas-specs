@@ -51,6 +51,10 @@ Changes from v0.2
   value.
   ``tables/obs`` becomes ngio's condition table, and its data moves from ``obs.parquet``
   to ``table.parquet`` so that ngio can open it. See :doc:`tables`.
+* **Labels and segmentations** (new): array rules for label images, a required
+  ``dca.annotation`` block on every label image group, optional label-inventory columns
+  of ``tables/obs``, and a mapping to the CryoET Data Portal annotation model. See :doc:`labels`. In v0.2 label
+  image groups were exempt from ``dca`` metadata; in v0.3 they are not.
 * ``dca.version`` is ``"0.3"``.
 * ``image_data.processing_variant`` is an ordered list of processing steps, with a
   recommended step vocabulary, instead of a single string, and a new free-text
@@ -72,6 +76,7 @@ Contents
    array-standard
    projections
    tables
+   labels
 
 .. toctree::
    :maxdepth: 3

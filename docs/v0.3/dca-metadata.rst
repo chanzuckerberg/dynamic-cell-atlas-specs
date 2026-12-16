@@ -59,7 +59,7 @@ Two further keys are **conditionally required**:
 
 The :download:`JSON Schema <schema.json>` is the authoritative definition of the
 ``version``, ``url``, ``channels``, ``normalization_statistics`` and ``projection``
-fields; the
+fields, and of the label-group ``annotation`` block (``$defs/LabelGroupDCA``); the
 required floor is defined by a separate schema
 (``schema/v0.3/dca_experimental_metadata.yaml``, see :doc:`experimental-metadata`).
 
@@ -78,8 +78,9 @@ fields and the remaining blocks (e.g. ``acquisition``, ``image_data``) — and t
 What the floor names is not a location but a conformance class: those blocks **MUST**
 be present, which is what makes a store self-validating. Recommended and optional
 fields are written to the same block; a store is never failed for omitting one, but
-whatever is present is validated like the rest (see :doc:`experimental-metadata`). Label image groups are exempt from the ``dca``
-metadata requirements, including the required floor.
+whatever is present is validated like the rest (see :doc:`experimental-metadata`). Label image groups do not carry
+``channels``, ``normalization_statistics`` or the required floor; they carry
+``version``, ``url`` and an ``annotation`` block instead (see :doc:`labels`).
 
 An **arrayed HCS screen** may additionally write a ``WellPerturbation`` — the same
 assignment plus its ``(plate, well)`` key — to the **well group's** ``zarr.json``, so a

@@ -24,6 +24,7 @@ from .table_fixtures import (
     object_rows,
     write_listing,
 )
+from .test_label_annotation import INSTANCE, SEMANTIC, label_dca
 from .test_labels import add_labels
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
@@ -283,6 +284,29 @@ class TestTablesOfObjects:
         assert _has(_warnings(run), "label image 'nuclei' has no object index")
         assert _errors(run) == []
 
+    def test_instance_label_without_object_index_warns(self, plate):
+        add_labels(plate / FIELD, ["nuclei"], dca=label_dca(INSTANCE))
+        run = _run(plate)
+        assert _has(_warnings(run), "label image 'nuclei' has no object index")
+        assert _errors(run) == []
+
+    def test_semantic_label_without_object_index_does_not_warn(self, plate):
+        add_labels(plate / FIELD, ["mask"], dca=label_dca(SEMANTIC))
+        assert _table_issues(_run(plate)) == []
+
+    def test_unreadable_annotation_counts_as_instance(self, plate):
+        add_labels(plate / FIELD, ["mask"], dca=label_dca("semantic"))
+        assert _has(_warnings(_run(plate)), "label image 'mask' has no object index")
+
+    def test_semantic_in_one_field_instance_in_another_warns(self, tmp_path):
+        store = _copy(MULTIWELL_V02, tmp_path, "plate.ome.zarr")
+        add_condition_table(store, MULTIWELL_FIELDS)
+        add_labels(store / "A/1/0", ["seg"], dca=label_dca(SEMANTIC))
+        add_labels(store / "B/1/0", ["seg"], dca=label_dca(INSTANCE))
+        assert _has(_warnings(_run(store)), "label image 'seg' has no object index")
+        add_labels(store / "B/1/0", ["seg"], dca=label_dca(SEMANTIC))
+        assert _table_issues(_run(store)) == []
+
     def test_feature_table_is_not_an_object_index(self, plate):
         add_labels(plate / FIELD, ["nuclei"])
         add_table(
@@ -404,6 +428,99 @@ class TestTablesOfObjects:
         del rows["t"]
         add_table(labelled_plate, "nuclei_ROI_table", object_attrs("nuclei"), rows)
         assert _has(_errors(_run(labelled_plate)), "no 't' column", "3 timepoints")
+
+
+def _obs_with(store: Path, zarr_paths: list[str], **columns) -> None:
+    add_table(store, "obs", CONDITION_ATTRS, {"zarr_path": zarr_paths, **columns})
+
+
+@pytest.mark.functional
+class TestLabelInventory:
+    """Optional label-inventory columns of tables/obs (labels.rst)."""
+
+    @pytest.fixture
+    def counted_plate(self, plate):
+        add_labels(
+            plate / FIELD, ["nuclei"], dca=label_dca(INSTANCE | {"object_count": 2})
+        )
+        add_table(
+            plate,
+            "nuclei_ROI_table",
+            object_attrs("nuclei"),
+            object_rows([FIELD, FIELD], [1, 2]),
+        )
+        return plate
+
+    def test_valid_columns_pass(self, counted_plate):
+        _obs_with(
+            counted_plate,
+            [FIELD],
+            labels=['["nuclei"]'],
+            labels_n_objects=['{"nuclei": 2}'],
+            n_frames=pa.array([1], pa.int64()),
+        )
+        assert _table_issues(_run(counted_plate)) == []
+
+    def test_null_values_pass(self, counted_plate):
+        _obs_with(
+            counted_plate,
+            [FIELD],
+            labels=pa.array([None], pa.string()),
+            labels_n_objects=pa.array([None], pa.string()),
+            n_frames=pa.array([None], pa.int64()),
+        )
+        assert _table_issues(_run(counted_plate)) == []
+
+    @pytest.mark.parametrize(
+        "column, value",
+        [
+            ("labels", "nuclei"),
+            ("labels", '{"nuclei": 2}'),
+            ("labels", "[1]"),
+            ("labels_n_objects", '["nuclei"]'),
+            ("labels_n_objects", '{"nuclei": -1}'),
+            ("labels_n_objects", '{"nuclei": 2.5}'),
+            ("labels_n_objects", '{"nuclei": true}'),
+            ("labels_n_objects", "{"),
+        ],
+    )
+    def test_unparsable_json_is_error(self, counted_plate, column, value):
+        _obs_with(counted_plate, [FIELD], **{column: [value]})
+        assert _has(_errors(_run(counted_plate)), f"whose '{column}' is not", FIELD)
+
+    def test_n_frames_below_one_is_error(self, counted_plate):
+        _obs_with(counted_plate, [FIELD], n_frames=pa.array([0], pa.int64()))
+        assert _has(_errors(_run(counted_plate)), "'n_frames' is not an integer >= 1")
+
+    @pytest.mark.parametrize(
+        "column, values",
+        [
+            ("n_frames", pa.array([1.0])),
+            ("labels", pa.array([1], pa.int64())),
+            ("labels_n_objects", pa.array([2], pa.int64())),
+        ],
+    )
+    def test_wrong_column_type_is_error(self, counted_plate, column, values):
+        _obs_with(counted_plate, [FIELD], **{column: values})
+        assert _has(_errors(_run(counted_plate)), f"tables/obs column '{column}' must")
+
+    def test_count_disagreeing_with_object_count_warns(self, counted_plate):
+        _obs_with(counted_plate, [FIELD], labels_n_objects=['{"nuclei": 3}'])
+        run = _run(counted_plate)
+        assert _has(_warnings(run), "gives 3 objects", "'nuclei'", "object_count is 2")
+        assert _errors(run) == []
+
+    def test_label_left_out_of_counts_does_not_warn(self, counted_plate):
+        _obs_with(counted_plate, [FIELD], labels_n_objects=['{"cells": 7}'])
+        assert _table_issues(_run(counted_plate)) == []
+
+    def test_count_without_object_count_does_not_warn(self, plate):
+        add_labels(plate / FIELD, ["nuclei"], dca=label_dca(INSTANCE))
+        add_table(
+            plate, "nuclei_ROI_table", object_attrs("nuclei"), object_rows([FIELD], [1])
+        )
+        _obs_with(plate, [FIELD], labels_n_objects=['{"nuclei": 3}'])
+        assert _table_issues(_run(plate)) == []
 
 
 @pytest.mark.functional

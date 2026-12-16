@@ -24,7 +24,8 @@ parent_path set to the image/field path.
 
 For spec versions that define store-level tables (v0.3), an IMAGE store and an
 HCS plate also get the checks of validation/tables.py, reported on the image's
-result or the plate-root result.
+result or the plate-root result. Under v0.3 a label group's dca.annotation is
+checked too (versions/v0_3/labels.py), and kept on its result for the table checks.
 """
 
 from __future__ import annotations
@@ -64,6 +65,10 @@ from dca_helpers.validation.versions.v0_2.experimental_metadata import (
 )
 from dca_helpers.validation.versions.v0_3.experimental_metadata import (
     validate_dca_experimental_metadata_v0_3,
+)
+from dca_helpers.validation.versions.v0_3.labels import (
+    LABEL_ANNOTATION_SPEC_VERSIONS,
+    check_label_annotation_v0_3,
 )
 from dca_helpers.validation.versions.v0_3.models import check_projection_v0_3
 from dca_helpers.validation.zarr_node import ZarrNodeType, classify_group
@@ -1267,6 +1272,7 @@ def _validate_hcs_plate(
 
     check_tables = spec_version in TABLES_SPEC_VERSIONS
     labels_by_field: dict[str, set[str]] = {}
+    annotations_by_field: dict[str, dict[str, dict | None]] = {}
     fields_with_tables: list[str] = []
 
     def _field_and_labels(fp: str):
@@ -1296,6 +1302,9 @@ def _validate_hcs_plate(
             field_results.append(result)
             field_results.extend(label_results)
             labels_by_field[fp] = _label_names(label_results, f"{node_path}/{fp}")
+            annotations_by_field[fp] = _label_annotations(
+                label_results, f"{node_path}/{fp}"
+            )
             if own_tables:
                 fields_with_tables.append(fp)
             perturbation_by_field[fp] = perturbation
@@ -1338,6 +1347,7 @@ def _validate_hcs_plate(
                     and len(well_perturbation_by_well) == wells_declared
                 ),
                 labels_by_image=labels_by_field,
+                label_annotations=annotations_by_field,
             )
         )
 
@@ -1403,19 +1413,37 @@ def _validate_hcs_plate(
     return [plate_result] + field_results
 
 
-def _label_names(
+def _validated_labels(
     label_results: list[ZarrNodeValidationResult], image_path: str
-) -> set[str]:
-    """Names of the label images of `image_path` that were opened and validated,
+) -> "dict[str, ZarrNodeValidationResult]":
+    """The label images of `image_path` that were opened and validated, by name,
     from its label results (not those reported missing or unopenable)."""
     prefix = f"{image_path}/labels/"
     return {
-        name
+        name: r
         for r in label_results
         if r.node_type == ZarrNodeType.IMAGE_LABEL
         and r.multiscale_level_count is not None
         and r.node_path.startswith(prefix)
         and "/" not in (name := r.node_path[len(prefix) :])
+    }
+
+
+def _label_names(
+    label_results: list[ZarrNodeValidationResult], image_path: str
+) -> set[str]:
+    """Names of the label images of `image_path` that were opened and validated."""
+    return set(_validated_labels(label_results, image_path))
+
+
+def _label_annotations(
+    label_results: list[ZarrNodeValidationResult], image_path: str
+) -> "dict[str, dict | None]":
+    """The raw dca.annotation of each validated label image of `image_path` (None
+    when missing or not an object)."""
+    return {
+        name: r.label_annotation
+        for name, r in _validated_labels(label_results, image_path).items()
     }
 
 
@@ -1427,9 +1455,12 @@ def _validate_label_group(
     *,
     parent_path: str | None = None,
     check_ontology: bool = False,
+    dca: object = None,
 ) -> list[ZarrNodeValidationResult]:
     """Validate one already-opened label image group against the label model,
-    or return the "not yet supported" warning when the spec version has none."""
+    or return the "not yet supported" warning when the spec version has none.
+    `dca` is the group's raw dca attribute; under a version that defines
+    dca.annotation it is checked and its annotation kept on the result."""
     try:
         LabelModelClass = get_label_model(spec_version)
     except UnsupportedSpecVersionError:
@@ -1464,6 +1495,15 @@ def _validate_label_group(
             parent_path=parent_path,
             check_ontology=check_ontology,
         )
+        if spec_version in LABEL_ANNOTATION_SPEC_VERSIONS:
+            issues = check_label_annotation_v0_3(dca)
+            annotation = dca.get("annotation") if isinstance(dca, dict) else None
+            for r in results:
+                r.issues.extend(issues)
+                r.passed = r.passed and not issues
+                r.label_annotation = (
+                    annotation if isinstance(annotation, dict) else None
+                )
     return _tag_node_type(results, ZarrNodeType.IMAGE_LABEL)
 
 
@@ -1552,6 +1592,7 @@ def _validate_label_node(
         spec_version,
         parent_path=parent_path,
         check_ontology=check_ontology,
+        dca=dict(label_group.attrs).get("dca"),
     )
 
 
@@ -1872,6 +1913,7 @@ def validate_zarr_node(
             ngff_version,
             spec_version,
             check_ontology=check_ontology,
+            dca=raw_dca_attrs,
         )
 
     # IMAGE
@@ -1894,6 +1936,7 @@ def validate_zarr_node(
             image_groups=None,
             image_groups_complete=True,
             labels_by_image={"": _label_names(label_results, node_path)},
+            label_annotations={"": _label_annotations(label_results, node_path)},
         )
         results[0].issues.extend(table_issues)
         if any(i.severity == Severity.ERROR for i in table_issues):

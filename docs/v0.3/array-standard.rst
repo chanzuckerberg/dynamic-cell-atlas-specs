@@ -35,7 +35,8 @@ Some datasets may include additional processed data for ingestion, which include
 Labels
 ~~~~~~
 
-Following `OME-ngff 0.5 image layout specification <https://ngff.openmicroscopy.org/0.5/#image-layout>`_, labels **SHOULD** be added within the group level of the Zarr store.
+Label images **MUST** be stored in a ``labels`` group inside the image group they annotate, following the `OME-ngff 0.5 image layout specification <https://ngff.openmicroscopy.org/0.5/#image-layout>`_.
+Array, naming and metadata requirements for label images are in :doc:`labels`.
 
 Projections
 ~~~~~~~~~~~
@@ -70,7 +71,7 @@ Raw image data **SHOULD** be quantized and stored as ``uint8`` or ``uint16`` typ
 Label Image Data
 ~~~~~~~~~~~~~~~~~
 
-Label image data **SHOULD** be stored as ``uint32``.
+Label image data **MUST** be an unsigned integer type and **SHOULD** be stored as ``uint32`` (see :doc:`labels`).
 
 Performance
 -----------
