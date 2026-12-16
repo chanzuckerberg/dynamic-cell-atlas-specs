@@ -130,6 +130,7 @@ _NODE_RESULT_EXCLUDED_FIELDS = frozenset(
     {
         "spec_version",  # redundant per node -- see the run-level dca_spec_version
         "image_facts",  # internal input to the cross-store pairing pass, not a finding
+        "label_annotation",  # internal input to the table checks, not a finding
     }
 )
 

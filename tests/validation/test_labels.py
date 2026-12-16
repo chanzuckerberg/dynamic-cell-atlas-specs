@@ -36,10 +36,12 @@ def add_labels(
     image_label: bool = True,
     chunk_shape: "list[int] | None" = None,
     extra_dirs: "tuple[str, ...] | list[str]" = (),
+    dca: "dict | None" = None,
 ) -> None:
     """Add labels/ to an image group: ome.labels lists `names`; groups are
     created for `create` (default: all of names), mirroring the image's own
-    multiscale and level arrays."""
+    multiscale and level arrays. `dca`, when given, is written as each label
+    group's dca attribute."""
     image_doc = json.loads((image_dir / "zarr.json").read_text())
     multiscales = image_doc["attributes"]["ome"]["multiscales"]
     level_paths = [d["path"] for d in multiscales[0]["datasets"]]
@@ -49,7 +51,10 @@ def add_labels(
         ome = {"multiscales": multiscales}
         if image_label:
             ome["image-label"] = {}
-        _write(labels_dir / name, _group(ome))
+        doc = _group(ome)
+        if dca is not None:
+            doc["attributes"]["dca"] = dca
+        _write(labels_dir / name, doc)
         for level in level_paths:
             array = json.loads((image_dir / level / "zarr.json").read_text())
             array["data_type"] = dtype

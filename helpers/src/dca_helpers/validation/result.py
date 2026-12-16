@@ -80,6 +80,8 @@ class ZarrNodeValidationResult:
     # of a partial (well/field-subset) HCS plate run; None otherwise
     image_facts: ImageFacts | None = None  # set on image results; internal, for
     # cross-store checks only (not serialized into reports)
+    label_annotation: dict | None = None  # raw dca.annotation of a v0.3 label image
+    # group, when it is an object; internal, for the table checks (not serialized)
 
     # For HCS plates, one result is produced per field image (parent_path = plate root).
     # Label groups under an image or field get their own result (parent_path = that
